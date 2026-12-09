@@ -19,9 +19,6 @@ import type { PipelineJob } from "../../../pipeline/types";
 import { useEventsSubscription } from "../api/hooks";
 import { trpc } from "../api/trpc";
 
-/** Delay that coalesces bursts of events into one refetch. */
-const DEBOUNCE_MS = 250;
-
 /** Stable subscription filter — module-level so its identity never changes across renders. */
 const LIVE_EVENTS_INPUT = {
   events: [
@@ -31,6 +28,9 @@ const LIVE_EVENTS_INPUT = {
     EventType.LIBRARY_CHANGE,
   ],
 };
+
+/** Delay that coalesces bursts of events into one refetch. */
+const DEBOUNCE_MS = 250;
 
 /**
  * Replaces one job in a cached `getJobs` result.
@@ -44,12 +44,8 @@ export function replaceJob(
   current: { jobs: PipelineJob[] } | undefined,
   job: PipelineJob,
 ): { jobs: PipelineJob[] } | undefined {
-  if (!current) return current;
-  const index = current.jobs.findIndex((existing) => existing.id === job.id);
-  if (index === -1) return current;
-  const jobs = current.jobs.slice();
-  jobs[index] = job;
-  return { ...current, jobs };
+  if (!current?.jobs.some((j) => j.id === job.id)) return current;
+  return { jobs: current.jobs.map((j) => (j.id === job.id ? job : j)) };
 }
 
 /**
@@ -58,15 +54,16 @@ export function replaceJob(
  */
 export function useLiveInvalidation(): void {
   const utils = trpc.useUtils();
-  const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  const jobsTimer = useRef<number | null>(null);
+  const libraryTimer = useRef<number | null>(null);
 
-  useEffect(() => {
-    const pending = timers.current;
-    return () => {
-      for (const timer of pending.values()) clearTimeout(timer);
-      pending.clear();
-    };
-  }, []);
+  useEffect(
+    () => () => {
+      if (jobsTimer.current != null) window.clearTimeout(jobsTimer.current);
+      if (libraryTimer.current != null) window.clearTimeout(libraryTimer.current);
+    },
+    [],
+  );
 
   const onEvent = useCallback(
     (event: { type: string; payload: unknown }) => {
@@ -75,23 +72,22 @@ export function useLiveInvalidation(): void {
         utils.getJobs.setData(undefined, (current) => replaceJob(current, job));
         return;
       }
-
-      const key = event.type === EventType.LIBRARY_CHANGE ? "libraries" : "jobs";
-      const existing = timers.current.get(key);
-      if (existing) clearTimeout(existing);
-      timers.current.set(
-        key,
-        setTimeout(() => {
-          timers.current.delete(key);
-          if (key === "libraries") {
-            utils.listLibraries.invalidate();
-            utils.getSystemHealth.invalidate();
-            utils.getActivityHistory.invalidate();
-          } else {
-            utils.getJobs.invalidate();
-          }
-        }, DEBOUNCE_MS),
-      );
+      if (event.type === EventType.LIBRARY_CHANGE) {
+        if (libraryTimer.current != null) return;
+        libraryTimer.current = window.setTimeout(() => {
+          libraryTimer.current = null;
+          utils.listLibraries.invalidate();
+          utils.getSystemHealth.invalidate();
+          utils.getActivityHistory.invalidate();
+        }, DEBOUNCE_MS);
+        return;
+      }
+      // Every other subscribed event is job-related.
+      if (jobsTimer.current != null) return;
+      jobsTimer.current = window.setTimeout(() => {
+        jobsTimer.current = null;
+        utils.getJobs.invalidate();
+      }, DEBOUNCE_MS);
     },
     [utils],
   );
