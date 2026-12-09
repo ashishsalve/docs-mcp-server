@@ -29,7 +29,6 @@ const LIVE_EVENTS_INPUT = {
   ],
 };
 
-/** Delay that coalesces bursts of events into one refetch. */
 const DEBOUNCE_MS = 250;
 
 /**
@@ -54,16 +53,9 @@ export function replaceJob(
  */
 export function useLiveInvalidation(): void {
   const utils = trpc.useUtils();
+
   const jobsTimer = useRef<number | null>(null);
   const libraryTimer = useRef<number | null>(null);
-
-  useEffect(
-    () => () => {
-      if (jobsTimer.current != null) window.clearTimeout(jobsTimer.current);
-      if (libraryTimer.current != null) window.clearTimeout(libraryTimer.current);
-    },
-    [],
-  );
 
   const onEvent = useCallback(
     (event: { type: string; payload: unknown }) => {
@@ -90,6 +82,14 @@ export function useLiveInvalidation(): void {
       }, DEBOUNCE_MS);
     },
     [utils],
+  );
+
+  useEffect(
+    () => () => {
+      if (jobsTimer.current != null) window.clearTimeout(jobsTimer.current);
+      if (libraryTimer.current != null) window.clearTimeout(libraryTimer.current);
+    },
+    [],
   );
 
   useEventsSubscription(LIVE_EVENTS_INPUT, onEvent);
